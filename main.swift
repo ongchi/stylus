@@ -273,29 +273,58 @@ private final class DimView: NSView {
     var holeRect: CGRect = .zero
     var buttonRect: CGRect = .zero
 
+    // Rounded-rect hole whose top-left corner is carved into a rectangular pocket housing the close
+    // button. Only the pocket's inner (bottom-right) corner is rounded; the rest of the pocket is square.
+    private func makeHolePath() -> NSBezierPath {
+        let cr = cornerRadius
+        let r = holeRect
+        let px = r.minX + buttonRect.width * 2     // pocket right edge: 2× button width
+        let py = r.maxY - buttonRect.height * 1.5  // pocket bottom edge: 1.5× button height
+
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: px, y: r.maxY))
+        path.line(to: CGPoint(x: r.maxX - cr, y: r.maxY))
+        path.appendArc(withCenter: CGPoint(x: r.maxX - cr, y: r.maxY - cr), radius: cr, startAngle: 90, endAngle: 0, clockwise: true)
+        path.line(to: CGPoint(x: r.maxX, y: r.minY + cr))
+        path.appendArc(withCenter: CGPoint(x: r.maxX - cr, y: r.minY + cr), radius: cr, startAngle: 0, endAngle: -90, clockwise: true)
+        path.line(to: CGPoint(x: r.minX + cr, y: r.minY))
+        path.appendArc(withCenter: CGPoint(x: r.minX + cr, y: r.minY + cr), radius: cr, startAngle: -90, endAngle: -180, clockwise: true)
+        // Up the left edge to the pocket's bottom, across, then the rounded inner corner up to the top.
+        path.line(to: CGPoint(x: r.minX, y: py))
+        path.line(to: CGPoint(x: px - cr, y: py))
+        path.appendArc(withCenter: CGPoint(x: px - cr, y: py + cr), radius: cr, startAngle: -90, endAngle: 0, clockwise: false)
+        path.line(to: CGPoint(x: px, y: r.maxY))
+        path.close()
+        return path
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         dimColor.setFill()
         bounds.fill()
 
-        // Punch a rounded-corner hole for the drawing area.
+        // Punch the drawing-area hole, its top-left corner carved into a rectangular pocket for the button.
         if let context = NSGraphicsContext.current {
             context.compositingOperation = .clear
-            NSBezierPath(roundedRect: holeRect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+            makeHolePath().fill()
             context.compositingOperation = .sourceOver
         }
 
-        // Close button: same dim tint as the surround, with a ⊗ icon.
-        dimColor.setFill()
-        NSBezierPath(roundedRect: buttonRect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+        // Close button: a soft gray circle with a thin ×, seated in the drawing area's top-left corner.
+        let circle = NSBezierPath(ovalIn: buttonRect.insetBy(dx: 1, dy: 1))
+        NSColor(white: 0.82, alpha: 1).setFill()
+        circle.fill()
 
-        let icon = "⊗"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.white.withAlphaComponent(0.85),
-            .font: NSFont.systemFont(ofSize: buttonRect.width * 0.7),
-        ]
-        let size = icon.size(withAttributes: attrs)
-        let origin = CGPoint(x: buttonRect.midX - size.width / 2, y: buttonRect.midY - size.height / 2)
-        icon.draw(at: origin, withAttributes: attrs)
+        // Thin × centered in the button, drawn as two stroked diagonals.
+        let inset = buttonRect.width * 0.34
+        let cross = NSBezierPath()
+        cross.move(to: CGPoint(x: buttonRect.minX + inset, y: buttonRect.minY + inset))
+        cross.line(to: CGPoint(x: buttonRect.maxX - inset, y: buttonRect.maxY - inset))
+        cross.move(to: CGPoint(x: buttonRect.minX + inset, y: buttonRect.maxY - inset))
+        cross.line(to: CGPoint(x: buttonRect.maxX - inset, y: buttonRect.minY + inset))
+        cross.lineWidth = 1.5
+        cross.lineCapStyle = .round
+        dimColor.setStroke()
+        cross.stroke()
 
         // Shortcut hint, white, right-aligned just below the drawing area.
         let hint = "⌃⌥⌘P to toggle"
@@ -393,10 +422,12 @@ private final class TabletBridge {
 
         let mappedPoint = mapToScreen(sample: sample)
 
-        // Tapping the virtual button (when no stroke is in progress) turns pen mode off — never quits.
+        // Tapping anywhere in the pocket (when no stroke is in progress) toggles pen mode — never quits.
         // Checked BEFORE the stroke-start debounce so a quick tap registers instead of being swallowed.
-        if !isInProximity, buttonRect.contains(mappedPoint) {
-            setPenMode(false)
+        // Pocket is anchored at the draw area's top-left corner, sized 2w×1.5h to match makeHolePath.
+        let pocketRect = CGRect(x: drawRect.minX, y: drawRect.minY, width: buttonRect.width * 2, height: buttonRect.height * 1.5)
+        if !isInProximity, pocketRect.contains(mappedPoint) {
+            togglePenMode()
             return
         }
 
@@ -455,7 +486,8 @@ private final class TabletBridge {
         moved.origin.x = min(max(moved.origin.x, 0), screenSize.width - moved.width)
         moved.origin.y = min(max(moved.origin.y, 0), screenSize.height - moved.height)
         drawRect = moved
-        buttonRect = CGRect(origin: moved.origin, size: buttonRect.size)
+        // Keep the button centered in the pocket (offsets w/2, h/4 for the 2w×1.5h pocket).
+        buttonRect = CGRect(x: moved.minX + buttonRect.width * 0.5, y: moved.minY + buttonRect.height * 0.25, width: buttonRect.width, height: buttonRect.height)
         overlay.update(drawRectTopLeft: drawRect, buttonRectTopLeft: buttonRect)
     }
 
@@ -530,8 +562,9 @@ private final class TrackpadTabletSpike {
 
         // ponytail: assumes the main display at origin (0,0); multi-monitor mapping not handled.
         let drawRect = computeDrawRect(screenSize: screen.frame.size)
-        // ponytail: fixed 32pt corner button.
-        let buttonRect = CGRect(x: drawRect.minX, y: drawRect.minY, width: 32, height: 32)
+        // ponytail: fixed 16pt button, centered in the 2w×1.5h pocket (offsets w/2, h/4 track those factors in makeHolePath).
+        let buttonSize: CGFloat = 16
+        let buttonRect = CGRect(x: drawRect.minX + buttonSize * 0.5, y: drawRect.minY + buttonSize * 0.25, width: buttonSize, height: buttonSize)
         let overlay = Overlay(screenFrame: screen.frame, drawRectTopLeft: drawRect, buttonRectTopLeft: buttonRect)
         self.bridge = TabletBridge(drawRect: drawRect, buttonRect: buttonRect, screenSize: screen.frame.size, overlay: overlay)
         self.device = device
