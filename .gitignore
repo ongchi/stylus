@@ -1,0 +1,5 @@
+# Build artifact
+stylus-spike
+
+# Debug log from STYLUS_TOUCHLOG=1
+*.log
