@@ -22,13 +22,8 @@ events (verified in Krita) see real pen input.
 ./build.sh        # chmod +x build.sh first if needed
 ```
 
-Or directly:
-
-```bash
-swiftc -framework Cocoa -framework ApplicationServices \
-  -F /System/Library/PrivateFrameworks -framework MultitouchSupport \
-  main.swift -o stylus-spike
-```
+This produces `Stylus.app` — a menu bar (`LSUIElement`) app bundle, ad-hoc
+signed so its permission grants stick across rebuilds.
 
 ## Permissions
 
@@ -37,23 +32,26 @@ On first run, grant both, then quit and relaunch:
 1. **Accessibility** — System Settings → Privacy & Security → Accessibility
 2. **Input Monitoring** — System Settings → Privacy & Security → Input Monitoring
 
-Allow the built `stylus-spike` binary (or the terminal that launches it). The
-tool also installs an event tap, which uses the same Accessibility grant.
+Allow `Stylus.app` (or the terminal that launches it). The tool also installs
+an event tap, which uses the same Accessibility grant.
 
 ## Run
 
 ```bash
-./stylus-spike
+open Stylus.app                      # launches as a menu bar app
+./Stylus.app/Contents/MacOS/Stylus   # or run directly to keep the terminal HUD
 ```
 
-It runs as a background (accessory) process — no Dock icon. A live HUD prints
-`x`, `y`, `pressure`, and `inProximity`. Quit with `Ctrl-C`.
+It runs as a background (accessory) process — no Dock icon, but a pencil-tip
+icon appears in the **menu bar** with a **Pen Mode** toggle (its checkmark
+tracks the current state) and **Quit**. A live HUD also prints `x`, `y`,
+`pressure`, and `inProximity` in the terminal. Quit from the menu or with `Ctrl-C`.
 
 ## Use
 
 | Action | Gesture |
 |--------|---------|
-| Toggle pen mode on/off | **⌃⌥⌘P** |
+| Toggle pen mode on/off | **⌃⌥⌘P**, or the menu bar **Pen Mode** item |
 | Draw | One finger inside the lit rectangle |
 | Move the drawing area | Drag with **three fingers** |
 | Turn pen mode off | Tap the **⊗** button in the top-left corner of the area |

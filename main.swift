@@ -351,6 +351,7 @@ private final class TabletBridge {
     private var lastCentroid = CGPoint.zero
     private var contactFrames = 0           // consecutive 1-finger frames, for stroke-start debounce
     private var suppressDrawingUntilLift = false   // a multi-finger gesture happened; no drawing until all fingers off
+    var onPenModeChange: ((Bool) -> Void)?  // notify UI (menu bar) on any toggle path
 
     private var center: CGPoint {
         CGPoint(x: drawRect.midX, y: drawRect.midY)
@@ -377,6 +378,7 @@ private final class TabletBridge {
             endStroke()
         }
         overlay.setVisible(penModeActive)
+        onPenModeChange?(penModeActive)
         let status = penModeActive ? "ON  — trackpad is now the pen tablet" : "OFF — trackpad is normal again"
         FileHandle.standardOutput.write(Data("\nPen mode \(status)\n".utf8))
     }
@@ -550,9 +552,41 @@ private final class TabletBridge {
     }
 }
 
+// Menu bar item: a Pen Mode toggle (checkmark tracks state from any toggle path) and Quit.
+private final class MenuBarController: NSObject {
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let toggleItem = NSMenuItem(title: "Pen Mode", action: #selector(togglePen), keyEquivalent: "")
+    private let bridge: TabletBridge
+
+    init(bridge: TabletBridge) {
+        self.bridge = bridge
+        super.init()
+
+        statusItem.button?.image = NSImage(systemSymbolName: "pencil.tip", accessibilityDescription: "Stylus")
+        statusItem.button?.toolTip = "Stylus — trackpad pen tablet"
+
+        let menu = NSMenu()
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+        statusItem.menu = menu
+
+        bridge.onPenModeChange = { [weak self] active in
+            self?.toggleItem.state = active ? .on : .off
+        }
+    }
+
+    @objc private func togglePen() { bridge.togglePenMode() }
+    @objc private func quitApp() { NSApp.terminate(nil) }
+}
+
 private final class TrackpadTabletSpike {
     private let bridge: TabletBridge
     private let device: MTDeviceRef
+    private var menuBar: MenuBarController?   // retained for the app's lifetime
 
     init?(screen: NSScreen) {
         guard let device = MTDeviceCreateDefault() else {
@@ -588,6 +622,7 @@ private final class TrackpadTabletSpike {
         installMouseBlocker()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        menuBar = MenuBarController(bridge: bridge)
         print("Ready. Pen mode is OFF. Press Control+Option+Command+P to toggle pen mode, Control-C to quit.")
         app.run()
     }
